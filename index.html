@@ -35,6 +35,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .empty b{font-size:1.2rem}
 .note{border-radius:14px;padding:14px;margin-bottom:14px;border:2px solid var(--line);background:var(--soft)}
 .note.ok{border-color:var(--ok)}.note.warn{border-color:var(--warn);color:var(--warn)}
+.note.bad{border-color:var(--bad);color:var(--bad)}
 .form{display:flex;flex-direction:column;gap:18px}
 label.f{display:flex;flex-direction:column;gap:6px;font-weight:600}
 label.f small{font-weight:400;color:var(--mut);font-size:.95rem}
@@ -74,21 +75,28 @@ nav button[aria-current="page"]{color:var(--rose);font-weight:600;background:var
 (function(){
 "use strict";
 var SERV=["Uñas acrílicas","Relleno","Gel o semipermanente","Retiro de uñas","Maquillaje","Otro"];
-var S={citas:[],view:"citas",month:new Date(),sel:null,del:null,saved:null,past:false,loaded:false,col:null,form:null,err:{},warned:false};
+/* Duraciones reales por servicio, en minutos. */
+var DUR={"Uñas acrílicas":120,"Relleno":90,"Gel o semipermanente":60,"Retiro de uñas":30,"Maquillaje":60,"Otro":60};
+function durMin(s){return DUR[s]||60}
+function dur(c){return durMin(c.servicio)}
+var S={citas:[],view:"citas",month:new Date(),sel:null,del:null,saved:null,past:false,loaded:false,col:null,form:null,err:{}};
 var LS="agenda-unas-sencilla";
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
 function pad(n){return(n<10?"0":"")+n}
 function ymd(d){return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())}
 function start(c){var p=c.fecha.split("-"),t=c.hora.split(":");return new Date(+p[0],+p[1]-1,+p[2],+t[0],+t[1])}
-function end(c){return new Date(start(c).getTime()+120*60000)}
+function end(c){return new Date(start(c).getTime()+dur(c)*60000)}
 function hora(c){return start(c).toLocaleTimeString("es-MX",{hour:"numeric",minute:"2-digit",hour12:true})}
+function horaFin(c){return end(c).toLocaleTimeString("es-MX",{hour:"numeric",minute:"2-digit",hour12:true})}
+/* Choque real por intervalos: [inicio, fin) de la nueva cita se cruza con
+   [inicio, fin) de una existente. Se excluye la propia cita al editar (por id). */
+function findClash(c){return sorted(S.citas.filter(function(x){return x.id!==c.id&&start(c)<end(x)&&start(x)<end(c)}))[0]||null}
 function dayName(f){var p=f.split("-"),d=new Date(+p[0],+p[1]-1,+p[2]),t=ymd(new Date()),m=ymd(new Date(Date.now()+864e5));
  if(f===t)return"Hoy";if(f===m)return"Mañana";var s=d.toLocaleDateString("es-MX",{weekday:"long",day:"numeric",month:"long"});return s.charAt(0).toUpperCase()+s.slice(1)}
 function cleanTel(s){var d=String(s||"").replace(/\D/g,"");if(d.length===13&&d.indexOf("521")===0)d=d.slice(3);else if(d.length===12&&d.indexOf("52")===0)d=d.slice(2);return d}
 function waUrl(c){if(!c.tel||c.tel.length!==10)return null;var p=c.fecha.split("-"),d=new Date(+p[0],+p[1]-1,+p[2]).toLocaleDateString("es-MX",{weekday:"long",day:"numeric",month:"long"});
  var m="Hola "+c.nombre+", te recuerdo tu cita de "+c.servicio+" el "+d+" a las "+hora(c)+". ¿Me confirmas, por favor?";return"https://wa.me/52"+c.tel+"?text="+encodeURIComponent(m)}
 function sorted(l){return l.slice().sort(function(a,b){return start(a)-start(b)})}
-
 /* ---- guardado: en tu cuenta si se puede, si no en este aparato ---- */
 function lsRead(){try{return JSON.parse(localStorage.getItem(LS)||"[]")}catch(e){return[]}}
 function lsWrite(){try{localStorage.setItem(LS,JSON.stringify(S.citas))}catch(e){}}
@@ -105,7 +113,6 @@ function init(){
    S.col.onSnapshot(function(snap){clearTimeout(timer);S.citas=snap.docs.map(function(d){return Object.assign({},d.data()||{},{id:d.id})}).filter(function(c){return c.fecha&&c.hora});S.loaded=true;render()},function(){clearTimeout(timer);useLocal()});
   })}).catch(function(){clearTimeout(timer);useLocal()});
 }
-
 /* ---- pantallas ---- */
 function card(c){var wa=waUrl(c),ask=S.del===c.id;
  return'<div class="card"><div class="top"><div class="hora">'+esc(hora(c))+'</div><div><div class="nom">'+esc(c.nombre)+'</div><div class="srv">'+esc(c.servicio)+'</div></div></div>'
@@ -139,20 +146,19 @@ function vForm(){
  var f=S.form,e=S.err,h='<h2>'+(f.id?'Cambiar la cita':'Nueva cita')+'</h2><p class="sub">Llena estos datos y toca “Guardar”.</p><div class="form">';
  h+='<label class="f">¿Cómo se llama la clienta?<input data-f="nombre" class="'+(e.nombre?'bad':'')+'" value="'+esc(f.nombre)+'" placeholder="Ejemplo: Ana López" autocomplete="off">'+(e.nombre?'<span class="err">'+e.nombre+'</span>':'')+'</label>';
  h+='<label class="f">Su número de WhatsApp <small>(opcional, sirve para mandarle recordatorios)</small><input data-f="tel" inputmode="tel" class="'+(e.tel?'bad':'')+'" value="'+esc(f.tel)+'" placeholder="Ejemplo: 55 1234 5678">'+(e.tel?'<span class="err">'+e.tel+'</span>':'')+'</label>';
- h+='<div><span class="lbl">¿Qué se va a hacer?</span><div class="chips">'+SERV.map(function(s){return'<button type="button" data-act="srv" data-v="'+esc(s)+'" aria-pressed="'+(f.servicio===s)+'">'+esc(s)+'</button>'}).join("")+'</div>'+(e.servicio?'<span class="err">'+e.servicio+'</span>':'')+'</div>';
+ h+='<div><span class="lbl">¿Qué se va a hacer?</span><div class="chips">'+SERV.map(function(s){return'<button type="button" data-act="srv" data-v="'+esc(s)+'" aria-pressed="'+(f.servicio===s)+'">'+esc(s)+' · '+durMin(s)+' min</button>'}).join("")+'</div>'+(e.servicio?'<span class="err">'+e.servicio+'</span>':'')+'</div>';
  h+='<label class="f">¿Qué día?<input type="date" data-f="fecha" class="'+(e.fecha?'bad':'')+'" value="'+esc(f.fecha)+'">'+(e.fecha?'<span class="err">'+e.fecha+'</span>':'')+'</label>';
  h+='<label class="f">¿A qué hora?<input type="time" data-f="hora" class="'+(e.hora?'bad':'')+'" value="'+esc(f.hora)+'">'+(e.hora?'<span class="err">'+e.hora+'</span>':'')+'</label>';
  h+='<label class="f">Algo que quieras recordar <small>(opcional)</small><textarea data-f="notas" placeholder="Ejemplo: quiere color rosa y diseño de flores">'+esc(f.notas)+'</textarea></label>';
- if(S.warned)h+='<div class="note warn">Ya tienes otra cita cerca de esa hora ('+esc(S.warned)+'). Si quieres, guárdala de todos modos.</div>';
- h+='<button class="btn main" data-act="save">'+(S.warned?'Guardar de todos modos':'Guardar la cita')+'</button><button class="btn" data-act="cancel">Salir sin guardar</button></div>';
+ if(e.choque)h+='<div class="note bad">'+esc(e.choque)+'</div>';
+ h+='<button class="btn main" data-act="save">Guardar la cita</button><button class="btn" data-act="cancel">Salir sin guardar</button></div>';
  return h}
-
 var ICO={citas:'<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',cal:'<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/>',nueva:'<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>'};
 function render(){
  var v=document.getElementById("v"),tab=S.view==="form"?"nueva":S.view;
  v.innerHTML=S.view==="citas"?vCitas():S.view==="cal"?vCal():vForm();
  document.getElementById("nav").innerHTML=[["citas","Mis citas"],["cal","Calendario"],["nueva","Agendar"]].map(function(t){return'<button data-act="tab" data-t="'+t[0]+'"'+(tab===t[0]?' aria-current="page"':'')+'><svg viewBox="0 0 24 24" aria-hidden="true">'+ICO[t[0]]+'</svg>'+t[1]+'</button>'}).join("")}
-function openForm(c,fecha){S.err={};S.warned=false;S.view="form";S.saved=null;
+function openForm(c,fecha){S.err={};S.view="form";S.saved=null;
  S.form=c?{id:c.id,nombre:c.nombre,tel:c.tel||"",servicio:c.servicio,fecha:c.fecha,hora:c.hora,notas:c.notas||""}:{id:"",nombre:"",tel:"",servicio:"",fecha:fecha||ymd(new Date()),hora:"10:00",notas:""};render();window.scrollTo(0,0)}
 function trySave(){
  var f=S.form,e={},tel=cleanTel(f.tel);f.nombre=f.nombre.trim();
@@ -161,12 +167,13 @@ function trySave(){
  if(!f.servicio)e.servicio="Toca una opción para elegir qué se va a hacer.";
  if(!f.fecha)e.fecha="Elige el día.";
  if(!f.hora)e.hora="Elige la hora.";
- S.err=e;if(Object.keys(e).length){S.warned=false;return render()}
+ S.err=e;if(Object.keys(e).length){return render()}
  var c={id:f.id||"c"+Date.now().toString(36)+Math.random().toString(36).slice(2,6),nombre:f.nombre,tel:tel,servicio:f.servicio,fecha:f.fecha,hora:f.hora,notas:f.notas.trim()};
- if(!S.warned){var t=start(c).getTime(),cl=S.citas.filter(function(x){return x.id!==c.id&&Math.abs(start(x)-t)<120*60000})[0];
-  if(cl){S.warned=cl.nombre+" a las "+hora(cl);return render()}}
- save(c);S.saved=c;S.warned=false;S.view="citas";S.form=null;render();window.scrollTo(0,0)}
-document.addEventListener("input",function(e){var k=e.target.getAttribute&&e.target.getAttribute("data-f");if(k&&S.form){S.form[k]=e.target.value;if(S.err[k]){delete S.err[k];e.target.classList.remove("bad")}S.warned=false}});
+ /* Choque bloqueante: si se cruza con otra cita, no se guarda. */
+ var cl=findClash(c);
+ if(cl){S.err={choque:"Esa hora choca con la cita de "+cl.nombre+" ("+cl.servicio+"), de "+hora(cl)+" a "+horaFin(cl)+". Prueba a partir de las "+horaFin(cl)+"."};return render()}
+ save(c);S.saved=c;S.view="citas";S.form=null;render();window.scrollTo(0,0)}
+document.addEventListener("input",function(e){var k=e.target.getAttribute&&e.target.getAttribute("data-f");if(k&&S.form){S.form[k]=e.target.value;if(S.err[k]){delete S.err[k];e.target.classList.remove("bad")}if(S.err.choque){delete S.err.choque}}});
 document.addEventListener("click",function(e){var b=e.target.closest("[data-act]");if(!b)return;var a=b.getAttribute("data-act"),id=b.getAttribute("data-id");
  function find(){return S.citas.filter(function(c){return c.id===id})[0]}
  if(a==="tab"){var t=b.getAttribute("data-t");S.del=null;S.saved=null;S.warn=null;if(t==="nueva")return openForm(null,S.view==="cal"?S.sel:null);S.view=t;render()}
@@ -179,7 +186,7 @@ document.addEventListener("click",function(e){var b=e.target.closest("[data-act]
  else if(a==="prev"){S.month=new Date(S.month.getFullYear(),S.month.getMonth()-1,1);render()}
  else if(a==="nextm"){S.month=new Date(S.month.getFullYear(),S.month.getMonth()+1,1);render()}
  else if(a==="day"){S.sel=b.getAttribute("data-f");S.del=null;render()}
- else if(a==="srv"){S.form.servicio=b.getAttribute("data-v");delete S.err.servicio;render()}
+ else if(a==="srv"){S.form.servicio=b.getAttribute("data-v");delete S.err.servicio;if(S.err.choque){delete S.err.choque}render()}
  else if(a==="save")trySave();
  else if(a==="cancel"){S.view="citas";S.form=null;render()}
 });
